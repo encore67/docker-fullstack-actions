@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Create .env file from secrets
-        shell: pwsh
+        shell: powershell
         run: |
           @"
           DB_HOST=${{ secrets.DB_HOST }}
@@ -31,7 +31,7 @@ jobs:
           Get-Content .env | ForEach-Object { $_ -replace '=.*', '=***' }
 
       - name: Deploy with Docker Compose
-        shell: pwsh
+        shell: powershell
         run: |
           Write-Host "Starting application stack..."
           docker compose down -v
@@ -40,7 +40,7 @@ jobs:
           docker compose ps
 
       - name: Verify containers are running
-        shell: pwsh
+        shell: powershell
         run: |
           $status = docker compose ps
           Write-Host $status
@@ -53,7 +53,7 @@ jobs:
           }
 
       - name: Run application tests
-        shell: pwsh
+        shell: powershell
         run: |
           $port = "${{ secrets.APP_PORT }}"
           Write-Host "1. Testing application and database connectivity..."
@@ -93,7 +93,7 @@ jobs:
 
       - name: Collect container logs
         if: always()
-        shell: pwsh
+        shell: powershell
         run: |
           docker compose logs 2>&1 | Out-File -FilePath container-logs.txt -Encoding utf8
 
@@ -106,7 +106,7 @@ jobs:
 
       - name: Stop containers
         if: always()
-        shell: pwsh
+        shell: powershell
         run: |
           docker compose down -v
           Write-Host "Containers stopped"
