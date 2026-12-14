@@ -43,17 +43,21 @@ jobs:
           if (-not $ver) { Write-Error "Version not found"; exit 1 }
           Write-Host "Building package $pkg version $ver"
           Add-Content -Path $env:GITHUB_OUTPUT -Value "pkg_ver=$ver"
-
-          $root = "/work/build/${pkg}_${ver}"
-          $deb  = "/work/dist/${pkg}_${ver}_amd64.deb"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
-          $cmd = "mkdir -p '$root/DEBIAN' '$root/usr/bin' && cp /work/dist/syspulse '$root/usr/bin/$pkg' && printf 'Package: $pkg\nVersion: $ver\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n' > '$root/DEBIAN/control' && chmod 755 '$root/DEBIAN' && chmod 644 '$root/DEBIAN/control' && dpkg-deb --build --root-owner-group '$root' '$deb'"
-          docker run --rm -v "${PWD}:/work" ubuntu:22.04 bash -c "$cmd"
+          # 1) Запускаем контейнер, внутри /tmp всё собираем
+          $cmd = "set -e; mkdir -p /tmp/build/$pkg/DEBIAN /tmp/build/$pkg/usr/bin; cp /work/dist/syspulse /tmp/build/$pkg/usr/bin/$pkg; printf 'Package: $pkg\nVersion: $ver\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n' > /tmp/build/$pkg/DEBIAN/control; chmod 755 /tmp/build/$pkg/DEBIAN; chmod 644 /tmp/build/$pkg/DEBIAN/control; dpkg-deb --build --root-owner-group /tmp/build/$pkg /tmp/${pkg}_${ver}_amd64.deb"
+          docker run --rm --name debbuilder -v "${PWD}:/work:ro" ubuntu:22.04 bash -c "$cmd"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "deb_path=dist/${pkg}_${ver}_amd64.deb"
-          Write-Host "Built: dist/${pkg}_${ver}_amd64.deb"
+          # 2) Забираем готовый .deb из контейнера через docker cp
+          $debName = "${pkg}_${ver}_amd64.deb"
+          $debPath = "dist/$debName"
+          docker cp "debbuilder:/tmp/$debName" $debPath
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "deb_path=$debPath"
+          Write-Host "Built: $debPath"
 
       - name: Upload .deb to Nexus (APT deploy)
         shell: powershell
