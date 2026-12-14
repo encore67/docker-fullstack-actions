@@ -71,11 +71,10 @@ jobs:
         run: |
           $debPath = "${{ steps.pack.outputs.deb_path }}"
           $deb = Split-Path $debPath -Leaf
-          $url = "http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/$deb"
-          Write-Host "Uploading to $url"
-          curl.exe --fail --silent --show-error -u "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}" -H "Content-Type: application/vnd.debian.binary-package" --upload-file "$debPath" "$url"
+          Write-Host "Uploading $deb via Nexus Components API..."
+          curl.exe --fail --silent --show-error -u "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}" -X POST "http://${{ secrets.NEXUS_HOST }}:8081/service/rest/v1/components?repository=syspulse" -H "accept: application/json" -H "Content-Type: multipart/form-data" -F "apt.asset=@$debPath;type=application/x-debian-package"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Write-Host "Package $deb deployed to Nexus."
+          Write-Host "Package $deb uploaded to Nexus via Components API."
 
       - name: Verify install via apt in Ubuntu container
         shell: powershell
