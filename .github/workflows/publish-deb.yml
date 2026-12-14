@@ -73,10 +73,8 @@ jobs:
           $deb = Split-Path $debPath -Leaf
           $url = "http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/deb/binary/${{ env.APT_DIST }}/${{ env.APT_COMPONENT }}/syspulse/binary/amd64/$deb"
           Write-Host "Uploading to $url"
-          $pair = "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}"
-          $base64 = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes($pair))
-          $headers = @{ Authorization = "Basic $base64"; "Content-Type" = "application/vnd.debian.binary-package" }
-          Invoke-RestMethod -Uri $url -Method Put -Headers $headers -InFile $debPath
+          curl.exe --fail --silent --show-error -u "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}" -H "Content-Type: application/vnd.debian.binary-package" --upload-file "$debPath" "$url"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           Write-Host "Package $deb deployed to Nexus."
 
       - name: Verify install via apt in Ubuntu container
