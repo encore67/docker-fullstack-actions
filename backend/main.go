@@ -32,6 +32,13 @@ func main() {
 	staticDir := env("STATIC_DIR", "/app/static")
 	fs := http.FileServer(http.Dir(staticDir))
 
+	// 1. /health — для проверки доступности приложения
+	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("ok"))
+	})
+
+	// 2. /api/items — список элементов
 	http.HandleFunc("/api/items", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := db.Query(`SELECT id, name FROM items ORDER BY id`)
 		if err != nil {
@@ -51,6 +58,18 @@ func main() {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(items)
+	})
+
+	// 3. /api/items/count — количество элементов (для теста сравнения с БД)
+	http.HandleFunc("/api/items/count", func(w http.ResponseWriter, r *http.Request) {
+		var count int
+		err := db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]int{"count": count})
 	})
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
