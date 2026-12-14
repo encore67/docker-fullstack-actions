@@ -1,3 +1,12 @@
 .env
 backend/go.sum
 .git/
+nexus-gpg-private.asc
+dist/
+build/
+
+build_deb.sh
+verify.sh
+nexus-gpg-private.asc
+dist/
+build/

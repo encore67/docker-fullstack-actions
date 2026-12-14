@@ -46,11 +46,15 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "pkg_ver=$ver"
 
           $root = "build/${pkg}_${ver}"
-          New-Item -ItemType Directory -Force -Path "$root/DEBIAN" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$root/usr/bin" | Out-Null
-          Copy-Item "dist/syspulse" "$root/usr/bin/$pkg"
+          $deb = "dist/${pkg}_${ver}_amd64.deb"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
 
-          $control = @"
+          $buildScript = @"
+          set -e
+          rm -rf $root
+          mkdir -p $root/DEBIAN $root/usr/bin
+          cp dist/syspulse $root/usr/bin/$pkg
+          cat > $root/DEBIAN/control << 'CTRL'
           Package: $pkg
           Version: $ver
           Section: utils
@@ -60,11 +64,14 @@ jobs:
           Description: Lightweight CLI tool for a system health snapshot
            Reads /proc and reports uptime, load average and memory info.
           Depends: libc6 (>= 2.17)
+          CTRL
+          chmod 755 $root/DEBIAN
+          chmod 644 $root/DEBIAN/control
+          dpkg-deb --build --root-owner-group $root $deb
           "@
-          Set-Content -Path "$root/DEBIAN/control" -Value $control -Encoding ASCII
+          Set-Content -Path build_deb.sh -Value $buildScript -Encoding ASCII
 
-          $deb = "dist/${pkg}_${ver}_amd64.deb"
-          docker run --rm -v "${PWD}:/work" -w /work ubuntu:22.04 bash -c "chmod 755 "$root/DEBIAN" && chmod 644 "$root/DEBIAN/control" && dpkg-deb --build --root-owner-group '$root' '$deb'"
+          docker run --rm -v "${PWD}:/work" -w /work ubuntu:22.04 bash build_deb.sh
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
           Add-Content -Path $env:GITHUB_OUTPUT -Value "deb_path=$deb"
