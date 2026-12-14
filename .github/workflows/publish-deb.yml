@@ -64,7 +64,7 @@ jobs:
           Set-Content -Path "$root/DEBIAN/control" -Value $control -Encoding ASCII
 
           $deb = "dist/${pkg}_${ver}_amd64.deb"
-          docker run --rm -v "${PWD}:/work" -w /work ubuntu:22.04 bash -c "dpkg-deb --build --root-owner-group '$root' '$deb'"
+          docker run --rm -v "${PWD}:/work" -w /work ubuntu:22.04 bash -c "chmod 755 "$root/DEBIAN" && chmod 644 "$root/DEBIAN/control" && dpkg-deb --build --root-owner-group '$root' '$deb'"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
           Add-Content -Path $env:GITHUB_OUTPUT -Value "deb_path=$deb"
