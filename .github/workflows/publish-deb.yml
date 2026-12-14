@@ -39,82 +39,42 @@ jobs:
         shell: powershell
         run: |
           $pkg = "syspulse"
-          $content = Get-Content main.go -Raw
-          $ver = [regex]::Match($content, 'const Version = "([0-9.]+)"').Groups[1].Value
+          $ver = [regex]::Match((Get-Content main.go -Raw), 'const Version = "([0-9.]+)"').Groups[1].Value
           if (-not $ver) { Write-Error "Version not found"; exit 1 }
           Write-Host "Building package $pkg version $ver"
           Add-Content -Path $env:GITHUB_OUTPUT -Value "pkg_ver=$ver"
 
-          $root = "build/${pkg}_${ver}"
-          $deb = "dist/${pkg}_${ver}_amd64.deb"
+          $root = "/work/build/${pkg}_${ver}"
+          $deb  = "/work/dist/${pkg}_${ver}_amd64.deb"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
-          $buildScript = @"
-          set -e
-          rm -rf $root
-          mkdir -p $root/DEBIAN $root/usr/bin
-          cp dist/syspulse $root/usr/bin/$pkg
-          cat > $root/DEBIAN/control << 'CTRL'
-          Package: $pkg
-          Version: $ver
-          Section: utils
-          Priority: optional
-          Architecture: amd64
-          Maintainer: DevOps Team <devops@example.com>
-          Description: Lightweight CLI tool for a system health snapshot
-           Reads /proc and reports uptime, load average and memory info.
-          Depends: libc6 (>= 2.17)
-          CTRL
-          chmod 755 $root/DEBIAN
-          chmod 644 $root/DEBIAN/control
-          dpkg-deb --build --root-owner-group $root $deb
-          "@
-          Set-Content -Path build_deb.sh -Value $buildScript -Encoding ASCII
-
-          docker run --rm -v "${PWD}:/work" -w /work ubuntu:22.04 bash build_deb.sh
+          $cmd = "mkdir -p '$root/DEBIAN' '$root/usr/bin' && cp /work/dist/syspulse '$root/usr/bin/$pkg' && printf 'Package: $pkg\nVersion: $ver\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n' > '$root/DEBIAN/control' && chmod 755 '$root/DEBIAN' && chmod 644 '$root/DEBIAN/control' && dpkg-deb --build --root-owner-group '$root' '$deb'"
+          docker run --rm -v "${PWD}:/work" ubuntu:22.04 bash -c "$cmd"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "deb_path=$deb"
-          Write-Host "Built: $deb"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "deb_path=dist/${pkg}_${ver}_amd64.deb"
+          Write-Host "Built: dist/${pkg}_${ver}_amd64.deb"
 
       - name: Upload .deb to Nexus (APT deploy)
         shell: powershell
         run: |
           $debPath = "${{ steps.pack.outputs.deb_path }}"
           $deb = Split-Path $debPath -Leaf
-          $dist = "${{ env.APT_DIST }}"
-          $component = "${{ env.APT_COMPONENT }}"
-          $url = "http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/deb/binary/$dist/$component/syspulse/binary/amd64/$deb"
+          $url = "http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/deb/binary/${{ env.APT_DIST }}/${{ env.APT_COMPONENT }}/syspulse/binary/amd64/$deb"
           Write-Host "Uploading to $url"
           $pair = "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}"
-          $bytes = [System.Text.Encoding]::ASCII.GetBytes($pair)
-          $base64 = [Convert]::ToBase64String($bytes)
-          $headers = @{
-            Authorization = "Basic $base64"
-            "Content-Type" = "application/vnd.debian.binary-package"
-          }
+          $base64 = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes($pair))
+          $headers = @{ Authorization = "Basic $base64"; "Content-Type" = "application/vnd.debian.binary-package" }
           Invoke-RestMethod -Uri $url -Method Put -Headers $headers -InFile $debPath
-          Write-Host "Package $deb deployed to Nexus APT repository 'syspulse'."
+          Write-Host "Package $deb deployed to Nexus."
 
       - name: Verify install via apt in Ubuntu container
         shell: powershell
         run: |
-          $script = @'
-          apt-get update -y
-          apt-get install -y --no-install-recommends ca-certificates curl
-          echo "deb [trusted=yes] http://host.docker.internal:8081/repository/syspulse/ stable main" > /etc/apt/sources.list.d/syspulse.list
-          apt-get update
-          apt-get install -y syspulse
-          echo "---- package info ----"
-          dpkg -s syspulse | grep -E "^(Package|Version|Architecture)"
-          echo "---- run app ----"
-          syspulse --version
-          syspulse
-          '@
-          $script | Set-Content -Path verify.sh -Encoding ASCII
-          docker run --rm -v "${PWD}:/work" -w /work ubuntu:22.04 bash verify.sh
+          $cmd = "apt-get update -y && apt-get install -y --no-install-recommends ca-certificates curl && echo 'deb [trusted=yes] http://host.docker.internal:8081/repository/syspulse/ stable main' > /etc/apt/sources.list.d/syspulse.list && apt-get update && apt-get install -y syspulse && dpkg -s syspulse | grep -E '^(Package|Version|Architecture)' && syspulse --version && syspulse"
+          docker run --rm ubuntu:22.04 bash -c "$cmd"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Write-Host "Verification passed: syspulse installed from Nexus and runs correctly."
+          Write-Host "Verification passed."
 
       - name: Save .deb as artifact
         if: always()
