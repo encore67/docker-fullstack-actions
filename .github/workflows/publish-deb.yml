@@ -1,39 +1,3 @@
-name: Build & Publish syspulse .deb to Nexus (APT)
-
-on:
-  push:
-    branches: ["release"]
-  workflow_dispatch:
-
-env:
-  GO_VERSION: "1.21"
-  APT_DIST: stable
-  APT_COMPONENT: main
-
-jobs:
-  build-publish-verify:
-    runs-on: self-hosted
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-
-      - name: Build static Linux binary
-        shell: powershell
-        run: |
-          $env:GOOS="linux"
-          $env:GOARCH="amd64"
-          $env:CGO_ENABLED="0"
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          go build -o dist/syspulse .
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-Item dist/syspulse | Format-List Name,Length
-
       - name: Package as .deb
         id: pack
         shell: powershell
@@ -47,15 +11,19 @@ jobs:
 
           docker rm -f debbuilder 2>$null | Out-Null
 
-          docker create --name debbuilder ubuntu:22.04 bash -c "set -e; mkdir -p /tmp/build/$pkg/DEBIAN /tmp/build/$pkg/usr/bin; cp /in/syspulse /tmp/build/$pkg/usr/bin/$pkg; printf 'Package: $pkg\nVersion: $ver\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n' > /tmp/build/$pkg/DEBIAN/control; chmod 755 /tmp/build/$pkg/DEBIAN; chmod 644 /tmp/build/$pkg/DEBIAN/control; dpkg-deb --build --root-owner-group /tmp/build/$pkg /tmp/${pkg}_${ver}_amd64.deb"
+          # 1) Создаём контейнер; бинарник берём из /tmp/syspulse
+          docker create --name debbuilder ubuntu:22.04 bash -c "set -e; mkdir -p /tmp/build/$pkg/DEBIAN /tmp/build/$pkg/usr/bin; cp /tmp/syspulse /tmp/build/$pkg/usr/bin/$pkg; printf 'Package: $pkg\nVersion: $ver\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n' > /tmp/build/$pkg/DEBIAN/control; chmod 755 /tmp/build/$pkg/DEBIAN; chmod 644 /tmp/build/$pkg/DEBIAN/control; dpkg-deb --build --root-owner-group /tmp/build/$pkg /tmp/${pkg}_${ver}_amd64.deb"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-          docker cp dist/syspulse debbuilder:/in/syspulse
+          # 2) Копируем бинарник в /tmp/syspulse (папка /tmp в образе есть)
+          docker cp dist/syspulse debbuilder:/tmp/syspulse
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+          # 3) Запускаем контейнер (соберёт .deb и завершится)
           docker start -a debbuilder
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+          # 4) Забираем готовый .deb
           $debName = "${pkg}_${ver}_amd64.deb"
           $debPath = "dist/$debName"
           docker cp "debbuilder:/tmp/$debName" $debPath
@@ -65,32 +33,3 @@ jobs:
 
           Add-Content -Path $env:GITHUB_OUTPUT -Value "deb_path=$debPath"
           Write-Host "Built: $debPath"
-
-      - name: Upload .deb to Nexus (APT deploy)
-        shell: powershell
-        run: |
-          $debPath = "${{ steps.pack.outputs.deb_path }}"
-          $deb = Split-Path $debPath -Leaf
-          $url = "http://${{ secrets.NEXUS_HOST }}:8081/repository/syspulse/deb/binary/${{ env.APT_DIST }}/${{ env.APT_COMPONENT }}/syspulse/binary/amd64/$deb"
-          Write-Host "Uploading to $url"
-          $pair = "${{ secrets.NEXUS_USER }}:${{ secrets.NEXUS_PASSWORD }}"
-          $base64 = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes($pair))
-          $headers = @{ Authorization = "Basic $base64"; "Content-Type" = "application/vnd.debian.binary-package" }
-          Invoke-RestMethod -Uri $url -Method Put -Headers $headers -InFile $debPath
-          Write-Host "Package $deb deployed to Nexus."
-
-      - name: Verify install via apt in Ubuntu container
-        shell: powershell
-        run: |
-          $cmd = "apt-get update -y && apt-get install -y --no-install-recommends ca-certificates curl && echo 'deb [trusted=yes] http://host.docker.internal:8081/repository/syspulse/ stable main' > /etc/apt/sources.list.d/syspulse.list && apt-get update && apt-get install -y syspulse && dpkg -s syspulse | grep -E '^(Package|Version|Architecture)' && syspulse --version && syspulse"
-          docker run --rm ubuntu:22.04 bash -c "$cmd"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Write-Host "Verification passed."
-
-      - name: Save .deb as artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: syspulse-deb
-          path: dist/*.deb
-          retention-days: 7
