@@ -1,39 +1,3 @@
-name: Build & Publish syspulse .deb to Nexus (APT)
-
-on:
-  push:
-    branches: ["release"]
-  workflow_dispatch:
-
-env:
-  GO_VERSION: "1.21"
-  APT_DIST: stable
-  APT_COMPONENT: main
-
-jobs:
-  build-publish-verify:
-    runs-on: self-hosted
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-
-      - name: Build static Linux binary
-        shell: powershell
-        run: |
-          $env:GOOS="linux"
-          $env:GOARCH="amd64"
-          $env:CGO_ENABLED="0"
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          go build -o dist/syspulse .
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-Item dist/syspulse | Format-List Name,Length
-
       - name: Package as .deb
         id: pack
         shell: powershell
@@ -45,15 +9,30 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "pkg_ver=$ver"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
-          $cmd = "set -e; mkdir -p /tmp/build/$pkg/DEBIAN /tmp/build/$pkg/usr/bin; cp /work/dist/syspulse /tmp/build/$pkg/usr/bin/$pkg; printf 'Package: $pkg\nVersion: $ver\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n' > /tmp/build/$pkg/DEBIAN/control; chmod 755 /tmp/build/$pkg/DEBIAN; chmod 644 /tmp/build/$pkg/DEBIAN/control; dpkg-deb --build --root-owner-group /tmp/build/$pkg /tmp/${pkg}_${ver}_amd64.deb; cp /tmp/${pkg}_${ver}_amd64.deb /out/"
-          docker run --rm -v "${PWD}/dist:/out" -v "${PWD}/dist:/work/dist:ro" ubuntu:22.04 bash -c "$cmd"
+          docker rm -f debbuilder 2>$null | Out-Null
+
+          # 1) Создаём контейнер (без --rm!), чтобы потом забрать файл через docker cp
+          docker create --name debbuilder ubuntu:22.04 bash -c "set -e; mkdir -p /tmp/build/$pkg/DEBIAN /tmp/build/$pkg/usr/bin; cp /in/syspulse /tmp/build/$pkg/usr/bin/$pkg; printf 'Package: $pkg\nVersion: $ver\nSection: utils\nPriority: optional\nArchitecture: amd64\nMaintainer: DevOps Team <devops@example.com>\nDescription: Lightweight CLI tool for a system health snapshot\n Reads /proc and reports uptime, load average and memory info.\nDepends: libc6 (>= 2.17)\n' > /tmp/build/$pkg/DEBIAN/control; chmod 755 /tmp/build/$pkg/DEBIAN; chmod 644 /tmp/build/$pkg/DEBIAN/control; dpkg-deb --build --root-owner-group /tmp/build/$pkg /tmp/${pkg}_${ver}_amd64.deb"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-          $debPath = "dist/${pkg}_${ver}_amd64.deb"
-          if (-not (Test-Path $debPath)) { Write-Error "DEB not found after build"; exit 1 }
+          # 2) Копируем бинарник внутрь контейнера (docker cp работает без прав Windows)
+          docker cp dist/syspulse debbuilder:/in/syspulse
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+          # 3) Запускаем контейнер (соберёт .deb и завершится)
+          docker start -a debbuilder
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+          # 4) Забираем готовый .deb из остановленного контейнера
+          $debName = "${pkg}_${ver}_amd64.deb"
+          $debPath = "dist/$debName"
+          docker cp "debbuilder:/tmp/$debName" $debPath
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+          docker rm debbuilder | Out-Null
+
           Add-Content -Path $env:GITHUB_OUTPUT -Value "deb_path=$debPath"
           Write-Host "Built: $debPath"
-
       - name: Upload .deb to Nexus (APT deploy)
         shell: powershell
         run: |
