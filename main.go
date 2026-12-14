@@ -15,25 +15,6 @@ func procTrim(path string) string {
 		return "n/a"
 	}
 	return strings.TrimSpace(string(b))
-
-cat > main.go << 'EOF'
-package main
-
-import (
-	"fmt"
-	"os"
-	"runtime"
-	"strings"
-)
-
-const Version = "1.2.0"
-
-func procTrim(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "n/a"
-	}
-	return strings.TrimSpace(string(b))
 }
 
 func main() {
